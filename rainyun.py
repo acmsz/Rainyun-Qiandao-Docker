@@ -301,6 +301,37 @@ def dismiss_modal_confirm(driver, timeout):
         except Exception:
             return False
 
+def click_modal_primary(driver, timeout):
+    modules = import_selenium_modules()
+    WebDriverWait = modules['WebDriverWait']
+    EC = modules['EC']
+    By = modules['By']
+    TimeoutException = modules['TimeoutException']
+
+    # shortcut: BootstrapVue 弹窗 id 里的数字是递增的，硬编码只在当前构建有效，退化为按 body 容器取第一个按钮
+    xpaths = [
+        '//*[@id="__BVID__327___BV_modal_body_"]/div/div[2]/button[1]',
+        "//div[contains(@id,'___BV_modal_body_')]//button[1]",
+    ]
+    for xpath in xpaths:
+        try:
+            btn = WebDriverWait(driver, min(timeout, 8)).until(EC.element_to_be_clickable((By.XPATH, xpath)))
+        except TimeoutException:
+            continue
+        try:
+            driver.execute_script("arguments[0].scrollIntoView({block: 'center'});", btn)
+        except Exception:
+            pass
+        try:
+            btn.click()
+        except Exception:
+            driver.execute_script("arguments[0].click();", btn)
+        logger.info("已点击签到弹窗按钮")
+        time.sleep(0.5)
+        return True
+    logger.warning("未找到签到弹窗按钮")
+    return False
+
 def wait_captcha_or_modal(driver, timeout):
     modules = import_selenium_modules()
     WebDriverWait = modules['WebDriverWait']
@@ -554,6 +585,8 @@ def get_url_from_style(style):
     return re.search(r'url\(["\']?(.*?)["\']?\)', style).group(1)
 
 def run_checkin(account_user=None, account_pwd=None):
+    from selenium.common.exceptions import NoSuchElementException, StaleElementReferenceException
+
     modules = import_selenium_modules()
     webdriver = modules['webdriver']
     ActionChains = modules['ActionChains']
@@ -650,14 +683,21 @@ def run_checkin(account_user=None, account_pwd=None):
         dismiss_modal_confirm(driver, timeout)
         dismiss_modal_confirm(driver, timeout)
         
-        earn = driver.find_element(By.XPATH,
-                                   '//*[@id="app"]/div[1]/div[3]/div[2]/div/div/div[2]/div[2]/div/div/div/div[1]/div/div[1]/div/div[1]/div/span[2]/a')
-        btn_text = earn.text.strip()
+        tasks = driver.find_elements(By.XPATH, '//button[contains(@class, "daily-check-in-task")]')
+        earn = tasks[0] if tasks else None
+        btn_text = earn.text.strip() if earn else ""
         logger_adapter.info(f"签到按钮文字: [{btn_text}]")
         
-        if btn_text == "领取奖励":
-            logger_adapter.info("点击领取奖励")
-            earn.click()
+        if "去签到" in btn_text:
+            logger_adapter.info("点击去签到")
+            try:
+                # 新版 UI 的可点区域是 button 内的 span，点 button 本身不一定触发弹窗
+                click_target = driver.find_element(
+                    By.XPATH, '//*[@id="app"]/div[1]/div[3]/div[2]/div/div/div[2]/div[2]/div/div[1]/div/div[1]/div/div[1]/div/button/span[1]/span')
+            except NoSuchElementException:
+                click_target = earn
+            click_target.click()
+            click_modal_primary(driver, timeout)
             state = wait_captcha_or_modal(driver, timeout)
             if state == "captcha":
                 logger_adapter.info("处理验证码")
@@ -680,11 +720,94 @@ def run_checkin(account_user=None, account_pwd=None):
                     }
             else:
                 logger_adapter.info("未触发验证码")
-        else:
-            logger_adapter.info(f"今日已签到（按钮显示: {btn_text}）")
+            reward_xpath = ('//button[contains(@class,"daily-check-in__reward")'
+                            ' and .//span[contains(@class,"daily-check-in__amount") and contains(.,"积分")]]')
+            task_xpath = '//button[contains(@class,"daily-check-in-task")]'
+            # 轮询期间关闭隐式等待，否则每轮 find_elements 会被拖到 5 秒
+            driver.implicitly_wait(0)
 
-        points_raw = driver.find_element(By.XPATH,
-                                         '//*[@id="app"]/div[1]/div[3]/div[2]/div/div/div[2]/div[1]/div[1]/div/p/div/h3').get_attribute("textContent")
+            rewarded = False
+            deadline = time.time() + 10
+            while time.time() < deadline:
+                try:
+                    reward_els = driver.find_elements(By.XPATH, reward_xpath)
+                    if reward_els:
+                        # textContent 不受可见性影响；弹窗动画期间 .text 可能返回空串
+                        reward_text = re.sub(r'\s+', '', reward_els[0].get_attribute("textContent") or "")
+                        if "积分" in reward_text:
+                            btn = reward_els[0]
+                            try:
+                                driver.execute_script("arguments[0].scrollIntoView({block: 'center'});", btn)
+                            except Exception:
+                                pass
+                            try:
+                                btn.click()
+                            except Exception:
+                                driver.execute_script("arguments[0].click();", btn)
+                            rewarded = True
+                            logger_adapter.info(f"已点击签到奖励按钮（{reward_text}）")
+                            break
+                except (NoSuchElementException, StaleElementReferenceException):
+                    pass
+                time.sleep(0.5)
+
+            if not rewarded:
+                logger_adapter.info("10 秒内未找到积分奖励按钮，重新检查签到状态")
+                task_els = driver.find_elements(By.XPATH, task_xpath)
+                task_text = task_els[0].text.strip() if task_els else ""
+                driver.implicitly_wait(5)
+                if "已完成" not in task_text:
+                    logger_adapter.error(f"未找到签到奖励弹窗或积分奖励按钮（按钮文字: [{task_text}]）")
+                    return {
+                        'status': False,
+                        'msg': '未找到签到奖励弹窗或积分奖励按钮',
+                        'points': 0,
+                        'username': masked_user,
+                        'retries': retry_stats['count']
+                    }
+            else:
+                confirmed = False
+                deadline = time.time() + 10
+                while time.time() < deadline:
+                    try:
+                        task_els = driver.find_elements(By.XPATH, task_xpath)
+                        if task_els and "已完成" in (task_els[0].text or ""):
+                            confirmed = True
+                            break
+                    except (NoSuchElementException, StaleElementReferenceException):
+                        pass
+                    time.sleep(0.5)
+
+                driver.implicitly_wait(5)
+                if not confirmed:
+                    logger_adapter.error("点击奖励后 10 秒内签到状态仍未变为已完成")
+                    return {
+                        'status': False,
+                        'msg': '签到状态未确认完成',
+                        'points': 0,
+                        'username': masked_user,
+                        'retries': retry_stats['count']
+                    }
+                logger_adapter.info("签到状态已确认为：已完成")
+        elif "已完成" in btn_text:
+            logger_adapter.info("今日已完成签到，跳过签到与奖励领取")
+        else:
+            logger_adapter.warning(f"签到状态无法识别（按钮文字: [{btn_text}]），本次不做判定")
+            return {
+                'status': False,
+                'msg': '签到状态无法识别',
+                'points': 0,
+                'username': masked_user,
+                'retries': retry_stats['count']
+            }
+
+        points_els = driver.find_elements(By.XPATH,
+                                          '//h3[contains(@class, "font-weight-bolder") and contains(., "分")]')
+        # 页面可能有多个含“分”的 h3，只有以“数字+分”开头的才是余额
+        points_raw = next((el.get_attribute("textContent") for el in points_els
+                           if re.match(r'\s*[\d,]+\s*分', el.get_attribute("textContent") or "")), None)
+        if points_raw is None:
+            raise ValueError("未找到积分余额元素")
         current_points = int(''.join(re.findall(r'\d+', points_raw)))
         logger_adapter.info(f"当前剩余积分: {current_points} | 约为 {current_points / 2000:.2f} 元")
         logger_adapter.info("签到任务执行成功！")
