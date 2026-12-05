@@ -1,8 +1,10 @@
 # 构建期：下载 Chrome + 同版本 ChromeDriver、安装 Python 依赖
-# 构建工具（curl/unzip/jq）与压缩包都留在本阶段，不进最终镜像
+# 构建工具（curl/unzip）与压缩包都留在本阶段，不进最终镜像
 FROM python:3.9-slim AS builder
 
 ARG TARGETARCH
+# Chrome / ChromeDriver 版本锁死，构建可复现；升级时改这里（版本必须存在于 CfT，否则下载 404）
+ARG CHROME_VERSION=158.0.8127.88
 
 ENV DEBIAN_FRONTEND=noninteractive \
     PIP_NO_CACHE_DIR=1
@@ -11,19 +13,17 @@ SHELL ["/bin/bash", "-c"]
 
 RUN set -eux; \
     apt-get update; \
-    apt-get install -y --no-install-recommends ca-certificates curl unzip jq; \
+    apt-get install -y --no-install-recommends ca-certificates curl unzip; \
     case "${TARGETARCH:-$(dpkg --print-architecture)}" in \
         amd64) PLATFORM=linux64 ;; \
         arm64) PLATFORM=linux-arm64 ;; \
         *) echo "不支持的架构: ${TARGETARCH}" >&2; exit 1 ;; \
     esac; \
-    CFTS=$(curl -fsSL https://googlechromelabs.github.io/chrome-for-testing/last-known-good-versions-with-downloads.json); \
-    CHROME_URL=$(echo "$CFTS" | jq -r --arg p "$PLATFORM" '.channels.Stable.downloads.chrome[] | select(.platform == $p) | .url'); \
-    DRIVER_URL=$(echo "$CFTS" | jq -r --arg p "$PLATFORM" '.channels.Stable.downloads.chromedriver[] | select(.platform == $p) | .url'); \
-    curl -fsSL -o /tmp/chrome.zip "$CHROME_URL"; \
+    BASE="https://storage.googleapis.com/chrome-for-testing-public/${CHROME_VERSION}/${PLATFORM}"; \
+    curl -fsSL -o /tmp/chrome.zip "${BASE}/chrome-${PLATFORM}.zip"; \
     unzip -q -o /tmp/chrome.zip -d /opt; \
     mv "/opt/chrome-${PLATFORM}" /opt/chrome; \
-    curl -fsSL -o /tmp/cd.zip "$DRIVER_URL"; \
+    curl -fsSL -o /tmp/cd.zip "${BASE}/chromedriver-${PLATFORM}.zip"; \
     unzip -q -o /tmp/cd.zip -d /tmp; \
     mv "/tmp/chromedriver-${PLATFORM}/chromedriver" /opt/chromedriver; \
     chmod +x /opt/chrome/chrome /opt/chromedriver; \

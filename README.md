@@ -15,11 +15,12 @@
 ## 镜像
 
 ```bash
-docker pull ghcr.io/cmsz001/rainyun-qiandao-docker:latest
+docker pull ghcr.io/acmsz/rainyun-qiandao-docker:latest
 ```
 
 - 基础镜像 `python:3.9-slim`，多阶段构建，运行期不含编译器与下载工具
-- 浏览器为 [Chrome for Testing](https://googlechromelabs.github.io/chrome-for-testing/) Stable 通道的完整版 Chrome，ChromeDriver 同版本号（构建期断言主版本一致）
+- 浏览器为 [Chrome for Testing](https://googlechromelabs.github.io/chrome-for-testing/) 的完整版 Chrome，ChromeDriver 同版本号（构建期断言主版本一致）
+- Chrome 版本**固定**在 `Dockerfile` 的 `ARG CHROME_VERSION`（当前 `158.0.8127.88`），构建可复现；升级时改这个默认值，或构建时用 `--build-arg CHROME_VERSION=<版本>` 覆盖（版本须存在于 CfT，否则下载 404）
 - 时区固定 `Asia/Shanghai`（`TZ` + `/etc/localtime`），容器日志时间即北京时间
 - 容器内以 root 运行并带 `--no-sandbox`，这是让 Chrome 在容器里稳定启动的最简做法
 
@@ -32,7 +33,7 @@ docker run --rm \
   -e RAINYUN_USER='user1' \
   -e RAINYUN_PASS='pass1' \
   -v rainyun-cookies:/app/temp/cookies \
-  ghcr.io/cmsz001/rainyun-qiandao-docker:latest
+  ghcr.io/acmsz/rainyun-qiandao-docker:latest
 ```
 
 多账户用换行分隔，账号与密码行数必须对应：
@@ -42,7 +43,7 @@ docker run --rm \
   -e RAINYUN_USER=$'user1\nuser2' \
   -e RAINYUN_PASS=$'pass1\npass2' \
   -v rainyun-cookies:/app/temp/cookies \
-  ghcr.io/cmsz001/rainyun-qiandao-docker:latest
+  ghcr.io/acmsz/rainyun-qiandao-docker:latest
 ```
 
 变量多时建议 `--env-file .env`（`.env` 别提交进仓库）。
@@ -63,7 +64,7 @@ Cookie 存在容器内 `temp/cookies/{account_hash}.json`。挂上卷之后第�
 
 ```bash
 # 每天 04:00
-0 4 * * * docker run --rm -e RAINYUN_USER=... -e RAINYUN_PASS=... -v rainyun-cookies:/app/temp/cookies ghcr.io/cmsz001/rainyun-qiandao-docker:latest
+0 4 * * * docker run --rm -e RAINYUN_USER=... -e RAINYUN_PASS=... -v rainyun-cookies:/app/temp/cookies ghcr.io/acmsz/rainyun-qiandao-docker:latest
 ```
 
 Windows 用「任务计划程序」或 `schtasks` 调同一条 `docker run` 即可。
@@ -108,7 +109,7 @@ docker run --rm rainyun-checkin:slim google-chrome --version
 docker buildx build --platform linux/amd64,linux/arm64 -t ghcr.io/<你的用户名>/rainyun-qiandao-docker:latest --push .
 ```
 
-构建分两阶段：`builder` 只负责下载 CfT 的 Chrome 与 ChromeDriver、装 Python 依赖；`final` 只保留浏览器、驱动、依赖与四个业务文件，并剔除 Chrome 自带的多余语言包。
+构建分两阶段：`builder` 只负责按 `CHROME_VERSION` 下载 CfT 的 Chrome 与 ChromeDriver、装 Python 依赖；`final` 只保留浏览器、驱动、依赖与四个业务文件，并剔除 Chrome 自带的多余语言包。
 
 ## 免责声明
 

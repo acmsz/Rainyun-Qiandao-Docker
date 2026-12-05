@@ -1,7 +1,7 @@
 # 用法：cp docker-compose.example.yml docker-compose.yml && 填入账号 && docker compose run --rm rainyun-sign
 services:
   rainyun-sign:
-    image: ghcr.io/cmsz001/rainyun-qiandao-docker:latest
+    image: ghcr.io/acmsz/rainyun-qiandao-docker:latest
     container_name: rainyun-sign
     # 跑完一次即退出，定时交给宿主机 cron：
     #   0 4 * * * cd /path/to/repo && docker compose run --rm rainyun-sign
