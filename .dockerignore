@@ -1,0 +1,12 @@
+.git
+.github
+.env
+temp
+logs
+__pycache__
+*.pyc
+README.md
+docker-compose.yml
+Dockerfile
+.env.example
+VERSION
