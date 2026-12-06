@@ -92,24 +92,8 @@ jobs:
             fc-list | grep -qi wqy
             python3 -c "import cv2, numpy, selenium, requests, schedule"
           '
-          docker run --rm "$image" sh -c '
-            set -e
-            Xvfb :99 -screen 0 1280x1024x24 >/tmp/xvfb.log 2>&1 &
-            sleep 3
-            export DISPLAY=:99
-            python3 -c "
-            from selenium import webdriver
-            from selenium.webdriver.chrome.service import Service
-            o = webdriver.ChromeOptions()
-            for a in (\"--no-sandbox\", \"--disable-dev-shm-usage\", \"--window-size=1280,900\"):
-                o.add_argument(a)
-            d = webdriver.Chrome(service=Service(\"/usr/bin/chromedriver\"), options=o)
-            d.get(\"about:blank\")
-            d.quit()
-            print(\"selenium ok\")
-            "
-          '
-
+          docker run --rm -v "$PWD/.github/smoke.py:/smoke.py:ro" "$image" \
+            sh -c 'set -e; Xvfb :99 -screen 0 1280x1024x24 >/tmp/xvfb.log 2>&1 & sleep 3; DISPLAY=:99 python3 /smoke.py'
   # 合成多架构 manifest list：latest / <sha>
   merge:
     needs: build
