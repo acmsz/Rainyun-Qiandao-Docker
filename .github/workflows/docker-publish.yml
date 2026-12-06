@@ -78,12 +78,37 @@ jobs:
           push: true
           tags: ${{ steps.img.outputs.name }}:${{ github.sha }}-${{ matrix.arch }}
 
-      # 冒烟测试：确认 CfT 的 chrome/chromedriver 可执行、中文字体已装
+      # 冒烟测试：CfT 的 chrome/chromedriver 可执行、中文语言包与中文字体就位、Python 依赖能导入、
+      # Xvfb + Selenium 能真实拉起一次浏览器（防基础镜像精简掉 Chrome 运行库）
       - name: 冒烟测试镜像
         run: |
           image="${{ steps.img.outputs.name }}:${{ github.sha }}-${{ matrix.arch }}"
           docker pull "$image"
-          docker run --rm "$image" sh -c 'google-chrome --version && chromedriver --version && fc-list | grep -qi wqy'
+          docker run --rm "$image" sh -c '
+            set -e
+            google-chrome --version
+            chromedriver --version
+            ls /opt/cft/chrome-*/locales | grep -qx zh-CN.pak
+            fc-list | grep -qi wqy
+            python3 -c "import cv2, numpy, selenium, requests, schedule"
+          '
+          docker run --rm "$image" sh -c '
+            set -e
+            Xvfb :99 -screen 0 1280x1024x24 >/tmp/xvfb.log 2>&1 &
+            sleep 3
+            export DISPLAY=:99
+            python3 -c "
+            from selenium import webdriver
+            from selenium.webdriver.chrome.service import Service
+            o = webdriver.ChromeOptions()
+            for a in (\"--no-sandbox\", \"--disable-dev-shm-usage\", \"--window-size=1280,900\"):
+                o.add_argument(a)
+            d = webdriver.Chrome(service=Service(\"/usr/bin/chromedriver\"), options=o)
+            d.get(\"about:blank\")
+            d.quit()
+            print(\"selenium ok\")
+            "
+          '
 
   # 合成多架构 manifest list：latest / <sha>
   merge:
@@ -92,7 +117,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # 版本号跟随上游（VERSION 里的 3.4.1），tag 同时打上游基线 3.4、修复版 3.4.1 与短 sha
+      # 版本号跟随上游（VERSION 文件），tag 同时打上游基线 3.4、修复版与短 sha
       - name: 计算镜像名与版本标签
         id: img
         run: |

@@ -10,3 +10,10 @@ docker-compose.yml
 Dockerfile
 .env.example
 VERSION
+venv
+.venv
+*.log
+*.tar
+.codegraph
+.vscode
+.idea

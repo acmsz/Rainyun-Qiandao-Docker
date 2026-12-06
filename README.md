@@ -1,6 +1,6 @@
-# Rainyun-Qiandao-v3.4.1 (Selenium)
+# Rainyun-Qiandao-v3.4.2 (Selenium)
 
-> 版本口径：跟随上游 Rainyun-Qiandao 的 `v3.4`，本 Docker 分支的修复发版在版本号后面递增 `.x`（当前 `3.4.1`，记在 `VERSION` 文件里）。镜像 tag 同时提供 `latest`、上游基线 `3.4`、修复版 `3.4.1` 与短 commit。
+> 版本口径：跟随上游 Rainyun-Qiandao 的 `v3.4`，本 Docker 分支的修复发版在版本号后面递增 `.x`（当前 `3.4.2`，记在 `VERSION` 文件里）。镜像 tag 同时提供 `latest`、上游基线 `3.4`、修复版 `3.4.2` 与短 commit。
 
 **🐳 容器化部署，配合宿主机 cron 每日定时签到**
 
@@ -124,6 +124,8 @@ cp .env.example .env
 容器只负责跑一次签到，定时交给宿主机的 cron。当天已成功签到会自动跳过（状态记在 `temp/checkin-state.txt`），失败的那次留待下一次触发重试。
 
 > 镜像由本仓库的 GitHub Actions 自动构建并推送到 `ghcr.io/acmsz/rainyun-qiandao-docker:latest`，同时包含 `linux/amd64` 与 `linux/arm64`，`docker compose` 会按本机架构自动选择。首次使用建议先 `docker compose pull`。
+>
+> 镜像已做精简（v3.4.2 起）：拉取体积约 **340MB**，比上一版（约 1.04GB）少三分之二。做法是弃用 `selenium/standalone-chrome` 这类自带上整套 Selenium Grid（Java）/Node/supervisord 的重基础镜像，换成 `debian:bookworm-slim` 只装 Chrome 官方运行库、Xvfb 和中文字体；curl/unzip 只在构建阶段用（多阶段构建），Chrome 只保留中文语言包并去掉 WidevineCdm，摘掉 Xvfb 带进来的 mesa/LLVM 软渲染栈，pip 不留缓存也不预编译。
 >
 > 如果该 GHCR 包是私有的，先登录：`echo $GITHUB_TOKEN | docker login ghcr.io -u 你的用户名 --password-stdin`。
 
@@ -278,6 +280,16 @@ http://192.168.1.1:8080
 
 ## 更新日志
 
+### 2026-12-06 (v3.4.2)
+
+- 镜像精简：基础镜像从 `selenium/standalone-chrome`（自带 Selenium Grid/Java/Node/supervisord，又把 CfT Chrome 重下一份）换成 `debian:bookworm-slim`，只装 Chrome 官方运行库清单、Xvfb 与中文字体，拉取体积 ~1.04GB → ~340MB（amd64 实测，解压后 804MB）
+- 多阶段构建：`curl`/`unzip`/`libcurl4` 等下载工具只存在于构建阶段，最终镜像里没有
+- 摘掉 Xvfb 硬依赖带进来的 mesa 软渲染栈：`xvfb → libgl1 → libglx-mesa0 → libgl1-mesa-dri` 会拖进 `libLLVM-15`(112MB)、DRI 驱动(25MB)、`libz3`(23MB) 以及 `libxml2`/`libicu72`(36MB)，共 ~200MB。Chrome 用自带 SwiftShader 软渲染，这套 GLX 软件渲染栈实际用不上，与 `apt-get install` 同层 `dpkg --purge --force-depends` 删除
+- Chrome 语言包只保留 `zh-CN.pak`（`LANG=zh_CN.UTF-8`），其余几十种 locale 全部删除；去掉 DRM 用的 `WidevineCdm`(21MB)
+- Python 依赖装进独立 venv（`/opt/venv`），`--no-cache-dir --no-compile` 安装，装完清掉 pip 缓存与 `ensurepip` 用的系统 wheel；`requirements.txt` 不再需要 opencv/numpy 的版本绕过技巧（Debian 系统 Python 3.11 有现成 wheel）
+- 本地/国内构建可传 `--build-arg DEB_MIRROR=mirrors.aliyun.com` 换 apt 源，CI 不传、仍走官方源
+- CI 冒烟测试加强：除 `chrome/chromedriver --version` 与中文字体外，还校验 `zh-CN.pak`、Python 依赖导入、以及 Xvfb + Selenium 真启动一次浏览器
+
 ### 2026-12-01 (v3.4)
 
 - 2026-12-01 起，雨云 Cap 从隐形自动验证改为点击触发：点完“500 积分”后需点击页面里的验证按钮才开始 PoW 计算。脚本自动定位 `<cap-widget>` 自定义元素，在其 shadow DOM 内点击 `.captcha-trigger` 触发按钮；找不到按钮时按原流程继续，两种模式与灰度环境都能跑
@@ -290,7 +302,7 @@ http://192.168.1.1:8080
 ### 2026-11-27 (v3.3)
 
 - 2026-11-27 起，雨云签到验证码切换为 Cap。Cap 的 instrumentation 会检测 Selenium 的 `cdc_` 标记、`navigator.webdriver` 与 stealth/指纹篡改，新增 `CLEAN_BROWSER`：关闭 automation 开关、跳过 stealth/指纹脚本、使用 Chrome 原生 UA、Xvfb 有头运行、清理 `cdc_` 标记
-- GitHub Actions 与 Docker 默认启用 `CLEAN_BROWSER`：Actions 通过 `xvfb-run` 提供有头环境，Docker 使用基础镜像自带的 Xvfb（`DISPLAY=:99`）
+- GitHub Actions 与 Docker 默认启用 `CLEAN_BROWSER`：Actions 通过 `xvfb-run` 提供有头环境，Docker 镜像自己在 `DISPLAY=:99` 拉起 Xvfb
 - `CLEAN_BROWSER` 现已默认开启，无需设置；旧模式（headless + stealth + 指纹）无法通过 Cap，该变量降级为调试逃生口，仅对比测试时设 `false`
 - 感谢 @3259006402 在 [PR #4](https://github.com/LeapYa/Rainyun-Qiandao/pull/4) 贡献每日签到奖励选择功能
 - 新增 `DAILY_REWARD` 环境变量：每日签到奖励可选 `points`（500 积分，默认）或 `lottery`（抽奖券 × 1），不配置时行为与之前完全一致
